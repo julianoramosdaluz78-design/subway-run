@@ -1,0 +1,98 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>SUBWAY: INFINITE RUN</title>
+<style>body{margin:0;overflow:hidden;touch-action:none;font:16px system-ui;background:#14123a;color:#fff}canvas{display:block}
+#ui{position:fixed;inset:0;overflow:auto;padding:24px;background:#14123ae8;text-align:center}
+button,input{font:inherit;padding:12px;margin:5px;border:0;border-radius:8px}button{background:#ffd23f;color:#14123a;font-weight:700}
+.m button{display:block;width:100%;max-width:300px;margin:8px auto}#hud{position:fixed;top:10px;left:12px;font-weight:700;text-shadow:0 1px 3px #000}h1{font-style:italic}</style>
+<div id="hud"></div><div id="ui"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const CFG={apiKey:"",authDomain:"",projectId:"",appId:""}; // cole aqui a config do Firebase
+const DONO="SEU_EMAIL@gmail.com", MOEDA_MATA=true;
+const SKINS=[["Rua","Comum",0,0xff5a5f],["Menta","Comum",3,0x3ddc97],["Neon","Raro",10,0x00d4ff],["Ametista","Raro",15,0xa855f7],["Ouro","Lendário",40,0xffc107]];
+const $=id=>document.getElementById(id), ui=$("ui");
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+let S={coins:0,best:0,skins:[0],skin:0,som:true},user=null,db=null,role="JOGADOR";
+try{Object.assign(S,JSON.parse(localStorage.sir))}catch(e){}
+function save(){try{localStorage.sir=JSON.stringify(S)}catch(e){}if(user){db.doc("saves/"+user.uid).set(S);db.doc("users/"+user.uid).set({name:user.displayName,low:user.displayName.toLowerCase(),best:S.best})}}
+if(CFG.apiKey){firebase.initializeApp(CFG);db=firebase.firestore();firebase.auth().onAuthStateChanged(async u=>{user=u;if(u){const d=await db.doc("saves/"+u.uid).get();if(d.exists)S=d.data();const r=await db.doc("roles/"+u.uid).get();role=u.email===DONO?"DONO":r.exists?r.data().r:"JOGADOR";save()}menu()})}
+
+const R=new THREE.WebGLRenderer({antialias:true});R.setSize(innerWidth,innerHeight);document.body.prepend(R.domElement);
+const sc=new THREE.Scene();sc.background=new THREE.Color(0x6fb7ff);sc.fog=new THREE.Fog(0x6fb7ff,30,90);
+const cam=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,120);cam.position.set(0,4.5,7);cam.lookAt(0,1,-6);
+sc.add(new THREE.HemisphereLight(0xffffff,0x444466,1.1));
+onresize=()=>{R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};
+function box(w,h,d,c,x,y,z,p=sc){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:c}));m.position.set(x,y,z);p.add(m);return m}
+box(9,1,200,0x55505a,0,-.5,-80);for(const x of[-3,-1,1,3])box(.12,.05,200,0xdddddd,x,.02,-80);
+const deco=[];for(let i=0;i<24;i++){const h=4+Math.random()*9;deco.push(box(4,h,5,[0xf4a261,0x9d8cff,0x2a9d8f,0xe76f8a][i%4],i%2?8:-8,h/2,-(i>>1)*8))}
+for(let i=0;i<2;i++){const t=new THREE.Group();box(1,7,8,0x333344,-5,3.5,0,t);box(1,7,8,0x333344,5,3.5,0,t);box(11,1,8,0x333344,0,7,0,t);t.position.z=-60-i*100;sc.add(t);deco.push(t)}
+const hero=new THREE.Group(),body=box(.8,1,.5,0,0,1,0,hero);box(.55,.55,.55,0xffd1a9,0,1.8,0,hero);box(.3,.6,.3,0x222244,-.22,.3,0,hero);box(.3,.6,.3,0x222244,.22,.3,0,hero);sc.add(hero);
+
+let run=false,lane=0,vy=0,y=0,slide=0,spd,dist,time,items=[],next,got;
+function add(type,l,z){const g=new THREE.Group();
+ if(type=="moeda"){const c=new THREE.Mesh(new THREE.CylinderGeometry(.45,.45,.12,20),new THREE.MeshLambertMaterial({color:0xffd700,emissive:0x664400}));c.rotation.x=Math.PI/2;c.position.y=1.3;g.add(c)}
+ if(type=="trem"){box(1.6,2.8,8,0x2b59c3,0,1.4,0,g);box(1.2,.8,.1,0xbfe9ff,0,2,4.01,g)}
+ if(type=="carro"){box(1.5,.9,2.4,0xd62828,0,.65,0,g);box(1.3,1,1.3,0x8ecae6,0,1.55,0,g)}
+ if(type=="baixa")box(1.6,.8,.3,0xff8c00,0,.4,0,g);
+ if(type=="alta"){box(1.8,1.4,.3,0xffee32,0,2,0,g);for(const x of[-.9,.9])box(.1,1.4,.1,0x222222,x,.7,0,g)}
+ g.position.set(l*2,0,z);sc.add(g);items.push({g,type,l,len:type=="trem"?4:type=="carro"?1.2:.3})}
+// cada fileira tem no máximo 1 obstáculo e 1 moeda: sempre sobra uma pista livre
+function row(z){const l=[-1,0,1].sort(()=>Math.random()-.5);add(["trem","carro","baixa","alta"][Math.random()*4|0],l[0],z);if(Math.random()<.5)add("moeda",l[1],z)}
+
+let ac,beat;
+function tone(f,d,type="square",v=.05){if(!S.som||!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.value=f;g.gain.value=v;g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+function start(){ac=ac||new AudioContext();ac.resume();let n=0;clearInterval(beat);beat=setInterval(()=>{tone(n%4?[220,330,262,392][n%8>>1]:60,.15,n%4?"square":"sine",n%4?.025:.3);n++},150);
+ items.forEach(i=>sc.remove(i.g));items=[];lane=vy=y=slide=dist=time=got=0;spd=14;hero.position.x=0;body.material.color.set(SKINS[S.skin][3]);for(next=25;next<90;next+=16)row(-next);ui.style.display="none";run=true}
+function die(){run=false;clearInterval(beat);tone(90,.6,"sawtooth",.2);const score=Math.floor(dist*10);S.coins+=got;S.best=Math.max(S.best,score);save();
+ if(user){const ref=db.doc(`weeks/${week()}/s/${user.uid}`);ref.get().then(d=>{if(!d.exists||d.data().best<score)ref.set({name:user.displayName,best:score})})}
+ show(`<h1>Fim de corrida</h1><p>Pontuação: ${score}<br>Distância: ${dist|0} m<br>Tempo: ${time.toFixed(1)} s<br>Recorde: ${S.best}<br>Moedas: ${got}</p>`,[["Jogar novamente",start],["Menu",menu]])}
+const week=()=>""+Math.floor((Date.now()/864e5+3)/7);
+
+function input(d){if(!run)return;if(d=="L"&&lane>-1)lane--,tone(500,.08);if(d=="R"&&lane<1)lane++,tone(500,.08);if(d=="U"&&y==0)vy=11,slide=0,tone(700,.15);if(d=="D")slide=.7,vy=y>0?-15:0,tone(200,.15)}
+let p0;addEventListener("pointerdown",e=>p0=[e.clientX,e.clientY]);
+addEventListener("pointermove",e=>{if(!p0)return;const x=e.clientX-p0[0],z=e.clientY-p0[1];if(Math.max(Math.abs(x),Math.abs(z))<30)return;input(Math.abs(x)>Math.abs(z)?(x<0?"L":"R"):z<0?"U":"D");p0=null});
+addEventListener("keydown",e=>input({ArrowLeft:"L",ArrowRight:"R",ArrowUp:"U",ArrowDown:"D"}[e.key]));
+
+function show(html,btns){ui.style.display="block";ui.innerHTML=html+'<div class="m"></div>';for(const[t,f]of btns){const b=document.createElement("button");b.textContent=t;b.onclick=f;ui.lastChild.append(b)}}
+const back=[["Voltar",()=>menu()]];
+const online=()=>user||(show("<p>"+(db?"Entre com sua conta para usar esta área.":"Configure o Firebase para ativar o modo online.")+"</p>",back),false);
+function menu(){$("hud").textContent="";show(`<h1>SUBWAY<br>INFINITE RUN</h1><p>${user?esc(user.displayName)+" ("+role+")":"Visitante"}<br>Moedas: ${S.coins}</p>`,[["Jogar",start],["Skins",skins],["Loja",skins],["Ranking",()=>rank("geral")],["Perfil",perfil],["Amigos",amigos],["Configurações",config]])}
+function skins(){show(`<h2>Skins e loja</h2><p>Moedas: ${S.coins}</p>`,[...SKINS.map((k,i)=>[`${k[0]} (${k[1]}) ${S.skin==i?"em uso":S.skins.includes(i)?"usar":k[2]+" moedas"}`,()=>{if(!S.skins.includes(i)){if(S.coins<k[2])return;S.coins-=k[2];S.skins.push(i)}S.skin=i;save();skins()}]),...back])}
+function perfil(){show(`<h2>Perfil</h2><p>${user?esc(user.displayName)+"<br>Cargo: "+role:"Visitante"}<br>Recorde: ${S.best}<br>Skins: ${S.skins.length}</p>`,[...(db?[user?["Sair",()=>firebase.auth().signOut()]:["Entrar com Google",()=>firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider())]]:[]),...back])}
+function config(){show("<h2>Configurações</h2>",[["Som: "+(S.som?"ligado":"desligado"),()=>{S.som=!S.som;save();config()}],...back])}
+async function friendIds(){const q=db.collection("reqs"),[a,b]=await Promise.all([q.where("de","==",user.uid).get(),q.where("para","==",user.uid).get()]);return{env:a.docs,rec:b.docs,ids:[...a.docs.filter(d=>d.data().ok).map(d=>d.data().para),...b.docs.filter(d=>d.data().ok).map(d=>d.data().de)]}}
+async function rank(t){if(!online())return;let list;
+ if(t=="amigos"){const{ids}=await friendIds();list=(await Promise.all([user.uid,...ids].map(i=>db.doc("users/"+i).get()))).filter(d=>d.exists).sort((a,b)=>b.data().best-a.data().best)}
+ else list=(await db.collection(t=="geral"?"users":`weeks/${week()}/s`).orderBy("best","desc").limit(20).get()).docs;
+ show(`<h2>Ranking ${t}</h2>`+list.map((d,i)=>`<p>${i+1}. ${esc(d.data().name)}: ${d.data().best}</p>`).join(""),[["Mundial",()=>rank("geral")],["Semanal",()=>rank("semanal")],["Amigos",()=>rank("amigos")],...(role=="ADM"||role=="DONO"?list.map(d=>["Remover "+d.data().name,async()=>{await d.ref.delete();rank(t)}]):[]),...back])}
+const nome=async i=>(await db.doc("users/"+i).get()).data()?.name||"Jogador";
+async function amigos(){if(!online())return;const f=await friendIds(),btn=[["Buscar jogador",buscar]];
+ for(const d of f.rec.filter(d=>!d.data().ok)){const n=await nome(d.data().de);btn.push(["Aceitar "+n,async()=>{await d.ref.update({ok:true});amigos()}],["Recusar "+n,async()=>{await d.ref.delete();amigos()}])}
+ const env=await Promise.all(f.env.filter(d=>!d.data().ok).map(d=>nome(d.data().para))),am=await Promise.all(f.ids.map(nome));
+ show(`<h2>Amigos</h2><p>${am.map(esc).join("<br>")||"Busque um jogador para adicionar."}</p><h3>Pedidos enviados</h3><p>${env.map(esc).join("<br>")||"Nenhum"}</p><h3>Pedidos recebidos</h3>`,[...btn,...back])}
+async function buscar(){const q=(prompt("Nome do jogador")||"").toLowerCase();if(!q)return;const r=(await db.collection("users").where("low",">=",q).where("low","<=",q+"\uf8ff").limit(10).get()).docs.filter(d=>d.id!=user.uid);
+ show("<h2>Resultados</h2>"+(r.length?"":"<p>Ninguém encontrado.</p>"),[...r.map(d=>[d.data().name,()=>ver(d)]),...back])}
+async function ver(d){const r=await db.doc("roles/"+d.id).get();
+ const cargo=c=>[c=="JOGADOR"?"Remover cargo":"Tornar "+c,async()=>{await db.doc("roles/"+d.id).set({r:c});ver(d)}];
+ show(`<h2>${esc(d.data().name)}</h2><p>Cargo: ${r.exists?esc(r.data().r):"JOGADOR"}<br>Recorde: ${d.data().best}</p>`,[["Enviar pedido",async()=>{try{await db.doc(`reqs/${user.uid}_${d.id}`).set({de:user.uid,para:d.id,ok:false});amigos()}catch(e){alert("Pedido já existe.")}}],...(role=="DONO"?["ADM","INFLUENCIADOR","JOGADOR"].map(cargo):[]),...back])}
+
+let last=0;
+function loop(t){requestAnimationFrame(loop);const dt=Math.min((t-last)/1000,.05);last=t;
+ items.forEach(i=>{if(i.type=="moeda")i.g.children[0].rotation.z+=dt*5});
+ if(run){time+=dt;spd=Math.min(14+time*.35,40);const m=spd*dt;dist+=m;
+  hero.position.x+=(lane*2-hero.position.x)*Math.min(1,dt*18);y=Math.max(0,y+vy*dt);vy=y?vy-30*dt:0;slide-=dt;hero.position.y=y;hero.scale.y=slide>0?.5:1;
+  next-=m;if(next<90){row(-next);next+=Math.max(14,spd*.9)}
+  deco.forEach(d=>{d.position.z+=m;if(d.position.z>15)d.position.z-=d.type=="Group"?200:96});
+  for(const i of[...items]){i.g.position.z+=m;
+   if(i.g.position.z>12){sc.remove(i.g);items.splice(items.indexOf(i),1);continue}
+   if(Math.abs(i.g.position.z)<i.len+.3&&Math.abs(hero.position.x-i.l*2)<1){
+    const hit=i.type=="moeda"?y<1.7&&y+(slide>0?1:2.1)>.9:i.type=="baixa"?y<.8:i.type=="alta"?slide<=0||y>.3:true;
+    if(!hit)continue;
+    if(i.type=="moeda"){got++;tone(1200,.2);sc.remove(i.g);items.splice(items.indexOf(i),1);if(!MOEDA_MATA)continue}
+    die();break}}
+  $("hud").textContent=run?`${dist|0} m | ${time.toFixed(1)} s | recorde ${S.best}`:""}
+ R.render(sc,cam)}
+menu();requestAnimationFrame(loop);
+</script></html>
